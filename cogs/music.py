@@ -395,13 +395,8 @@ class Music(commands.Cog):
     async def p(self, ctx: commands.Context, *, query: str) -> None:
         await self.play.callback(self, ctx, query=query)
 
-    @commands.hybrid_command(name="q")
+    @commands.hybrid_command(name="q", aliases=["enqueue"])
     async def q(self, ctx: commands.Context, *, query: str) -> None:
-        await self.queue.callback(self, ctx, query=query)
-
-    @commands.command(name="q", aliases=["enqueue"])
-    async def q_prefix(self, ctx: commands.Context, *, query: str) -> None:
-        """Zene hozzáadása a sorhoz (prefix parancs verzió)."""
         await self.queue.callback(self, ctx, query=query)
 
     @commands.hybrid_command(name="download")
