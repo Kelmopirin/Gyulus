@@ -10,7 +10,6 @@ from discord.ext import commands, tasks
 from storage import TEMP_PREFIX, Storage, job_key, result_key
 
 EG_BEFORE_OPTIONS = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
-EG_LOOP_OPTION = "-stream_loop -1"
 ALIAS_PATTERN = re.compile(r"[\w\- ]{1,64}")
 TEMP_MAX_AGE = timedelta(hours=1)
 JOB_TIMEOUT = 180
@@ -194,9 +193,8 @@ class Music(commands.Cog):
                 self._on_playback_finished(voice_client, token), self.bot.loop
             )
 
-        before_options = EG_BEFORE_OPTIONS + (f" {EG_LOOP_OPTION}" if state.loop else "")
         source = discord.PCMVolumeTransformer(
-            discord.FFmpegPCMAudio(track_url, before_options=before_options, options="-vn"),
+            discord.FFmpegPCMAudio(track_url, before_options=EG_BEFORE_OPTIONS, options="-vn"),
             volume=state.volume,
         )
         voice_client.play(source, after=playback_finished)
@@ -215,10 +213,10 @@ class Music(commands.Cog):
                 await self._start_track(voice_client, state.text_channel, next_track, display_name)
             else:
                 # Ha a sor üres, az eredeti viselkedés
-                tracks = await self.storage.list_tracks()
                 if state.loop and state.track is not None:
                     next_track = state.track
                 else:
+                    tracks = await self.storage.list_tracks()
                     choices = [name for name in tracks if name != state.track] or tracks
                     if not choices:
                         return
@@ -229,12 +227,12 @@ class Music(commands.Cog):
 
     @commands.hybrid_command(name="setloop")
     async def setloop(self, ctx: commands.Context, value: bool) -> None:
-        """True: az aktuális szám ismétlődik. False: a szám végén véletlen szám indul a zenetárból."""
+        """Üres sor esetén True: ismétlés, False: véletlen szám a zenetárból."""
         self.player(ctx.guild.id).loop = value
         if value:
-            await ctx.send("Ismétlés bekapcsolva: a szám újra és újra lejátszódik.")
+            await ctx.send("Ismétlés bekapcsolva: üres sor esetén a szám újra lejátszódik.")
         else:
-            await ctx.send("Ismétlés kikapcsolva: a szám végén véletlen szám indul a zenetárból.")
+            await ctx.send("Ismétlés kikapcsolva: üres sor esetén véletlen szám indul a zenetárból.")
         if ctx.voice_client is not None and (ctx.voice_client.is_playing() or ctx.voice_client.is_paused()):
             await ctx.send("A beállítás a jelenlegi szám lejátszása után lép életbe.")
 

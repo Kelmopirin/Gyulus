@@ -20,7 +20,8 @@ Discord zenebot (discord.py). A zenéket egy S3-kompatibilis tárhelyről (Cloud
 |---------|--------|
 | `/play <név/link/keresés>` | Zenetárból névrészlet alapján játszik. YouTube linket letölt (ideiglenesen), ha nem link és nincs találat, az első YouTube-találatot tölti le |
 | `/p` | A `/play` rövidítése |
-| `/setloop True/False` | True (alap): a szám ismétlődik. False: a szám végén véletlen szám indul a zenetárból |
+| `/queue <név/link/keresés>`, `/q` | Szám hozzáadása a lejátszási sorhoz |
+| `/setloop True/False` | Üres sornál True (alap): a szám ismétlődik. False: véletlen szám indul a zenetárból |
 | `/skip` | Következő véletlen szám a zenetárból |
 | `/next` | Az aktuális szám helyett a sorban következő számot indítja; üres sornál nem vált |
 | `/stop`, `/pause`, `/resume` | Lejátszás vezérlése |
@@ -37,6 +38,7 @@ Discord zenebot (discord.py). A zenéket egy S3-kompatibilis tárhelyről (Cloud
 - A zenetár a bucket `temp/` és `jobs/` előtag nélküli MP3 fájljai.
 - YouTube linknél a bot egy `jobs/<id>.job` fájlt ír a bucketbe. A worker letölti az MP3-at, feltölti `temp/` alá, és `jobs/<id>.result`-ot ír. A bot legfeljebb 3 percig vár.
 - Az ideiglenes (`temp/`) fájlokat a bot 1 óra után törli.
+- A szám végén a sor következő eleme indul; üres sornál az ismétlési beállítás dönti el, mi következik.
 - A `/setloop` és a hangerő szerverenként, memóriában tárolódik, újraindításkor visszaáll.
 - A `/summary` hosszabb időszakra részletesebb választ kér az AI-tól. Az időpont a bot gépének helyi ideje; ha még nem érkezett el, az előző napra vonatkozik. A válasz legfeljebb egy, 4096 karakteres Discord-embed; hosszabb időszakok több API-tokent és magasabb költséget jelenthetnek.
 - Időpontként például `17`, `17:05` vagy `17.05` adható meg. A `/summary 17 19` a legutóbbi lezárult 17–19 óra közötti időszakot összegzi; a kezdő időpontot beleveszi, a záró időpontot nem. Az időszak átnyúlhat éjfélen; azonos kezdő és záró időpont 24 órát jelent.

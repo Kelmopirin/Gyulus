@@ -5,10 +5,59 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 from discord.ext import commands
 
-from cogs.music import Music
+from cogs.music import EG_BEFORE_OPTIONS, Music
 
 
 class MusicCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tracks_finish_and_queued_tracks_play_in_order_with_loop_enabled(self):
+        with patch("cogs.music.Storage") as storage:
+            music = Music(None)
+        storage.return_value.presigned_url = AsyncMock(return_value="https://example.com/song")
+        voice = Mock()
+        voice.guild.id = 1
+        voice.is_connected.return_value = True
+        voice.is_playing.return_value = False
+        voice.is_paused.return_value = False
+        channel = SimpleNamespace(send=AsyncMock())
+        state = music.player(1)
+        state.queue = [("first", "First"), ("second", "Second")]
+
+        with patch("cogs.music.discord.FFmpegPCMAudio") as ffmpeg, patch(
+            "cogs.music.discord.PCMVolumeTransformer"
+        ):
+            await music._start_track(voice, channel, "current", "Current")
+            self.assertEqual(ffmpeg.call_args.kwargs["before_options"], EG_BEFORE_OPTIONS)
+            await music._on_playback_finished(voice, state.token)
+            self.assertEqual(state.track, "first")
+            self.assertEqual(state.queue, [("second", "Second")])
+            await music._on_playback_finished(voice, state.token)
+            self.assertEqual(state.track, "second")
+            self.assertEqual(state.queue, [])
+
+        self.assertEqual(
+            [call.args[0] for call in channel.send.await_args_list],
+            ["Lejátszás: **Current**", "Lejátszás: **First**", "Lejátszás: **Second**"],
+        )
+
+    async def test_empty_queue_preserves_loop_and_random_fallback(self):
+        with patch("cogs.music.Storage") as storage:
+            music = Music(None)
+        storage.return_value.list_tracks = AsyncMock(return_value=["current", "other"])
+        voice = Mock()
+        voice.guild.id = 1
+        voice.is_connected.return_value = True
+        state = music.player(1)
+        state.track = "current"
+        state.text_channel = channel = SimpleNamespace(send=AsyncMock())
+        music._start_track = AsyncMock()
+
+        await music._on_playback_finished(voice, state.token)
+        music._start_track.assert_awaited_once_with(voice, channel, "current", "current")
+        music._start_track.reset_mock()
+        state.loop = False
+        await music._on_playback_finished(voice, state.token)
+        music._start_track.assert_awaited_once_with(voice, channel, "other", "other")
+
     async def test_queue_commands_register_without_conflict(self):
         async with commands.Bot(command_prefix="/", intents=discord.Intents.none()) as bot:
             with patch("cogs.music.Storage"):
