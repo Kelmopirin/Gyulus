@@ -101,11 +101,13 @@ async def download_mp3(url: str, directory: Path) -> tuple[Path, str | None]:
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                errors="replace",
                 timeout=DOWNLOAD_TIMEOUT,
             )
             break
         except subprocess.CalledProcessError as error:
-            print(f"yt-dlp hiba ({label}): {error.stderr[-1500:]}")
+            stderr = error.stderr if error.stderr else "(nincs stderr)"
+            print(f"yt-dlp hiba ({label}): {stderr[-1500:]}")
         except subprocess.TimeoutExpired:
             print(f"yt-dlp időtúllépés ({label})")
     if result is None:
@@ -115,5 +117,6 @@ async def download_mp3(url: str, directory: Path) -> tuple[Path, str | None]:
     if not track_file.exists():
         raise DownloadError(f"A letöltés nem sikerült (a fájl nagyobb, mint {MAX_DOWNLOAD_SIZE}?).")
 
-    lines = result.stdout.strip().splitlines()
+    stdout = result.stdout if result.stdout else ""
+    lines = stdout.strip().splitlines()
     return track_file, (lines[-1] if lines else None)

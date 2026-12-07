@@ -34,6 +34,7 @@ class GuildPlayer:
         self.track: str | None = None
         self.token = 0
         self.text_channel: discord.abc.Messageable | None = None
+        self.queue: list[tuple[str, str]] = []  # (track, display_name) párok
 
 
 class Music(commands.Cog):
@@ -208,15 +209,21 @@ class Music(commands.Cog):
         state.token += 1
 
         try:
-            tracks = await self.storage.list_tracks()
-            if state.loop and state.track is not None:
-                next_track = state.track
+            # Ha van szám a sorban, az kerül lejátszásra
+            if state.queue:
+                next_track, display_name = state.queue.pop(0)
+                await self._start_track(voice_client, state.text_channel, next_track, display_name)
             else:
-                choices = [name for name in tracks if name != state.track] or tracks
-                if not choices:
-                    return
-                next_track = random.choice(choices)
-            await self._start_track(voice_client, state.text_channel, next_track, next_track)
+                # Ha a sor üres, az eredeti viselkedés
+                tracks = await self.storage.list_tracks()
+                if state.loop and state.track is not None:
+                    next_track = state.track
+                else:
+                    choices = [name for name in tracks if name != state.track] or tracks
+                    if not choices:
+                        return
+                    next_track = random.choice(choices)
+                await self._start_track(voice_client, state.text_channel, next_track, next_track)
         except Exception as error:
             print(f"Következő szám indítási hiba: {error!r}")
 
@@ -247,6 +254,91 @@ class Music(commands.Cog):
         next_track = random.choice(choices)
         await self._start_track(ctx.voice_client, ctx.channel, next_track, next_track)
 
+    @commands.hybrid_command(name="queue")
+    async def queue(self, ctx: commands.Context, *, query: str) -> None:
+        """Zene hozzáadása a lejátszási sorhoz (nem cseréli le a jelenlegi zenét)."""
+        await ctx.defer()
+        if ctx.author.voice is None or ctx.author.voice.channel is None:
+            await ctx.send("Előbb csatlakozz egy hangcsatornához!")
+            return
+
+        query = " ".join(query.split())
+        if not query:
+            await ctx.send("Adj meg egy számot, linket vagy keresőszöveget.")
+            return
+
+        track = None
+        display_name = query
+        if not is_url(query):
+            lowered = query.lower()
+            try:
+                tracks = await self.storage.list_tracks()
+            except Exception as error:
+                print(f"Tárhely hiba: {error!r}")
+                await ctx.send("Nem sikerült elérni a zenetárat.")
+                return
+            track = next((name for name in tracks if lowered in name.lower()), None)
+            if track is not None:
+                display_name = track
+
+        if track is None:
+            # Link vagy a zenetárban nem található szöveg: az első YouTube-találatot töltjük le.
+            source = query if is_url(query) else f"ytsearch1:{query[:200]}"
+            await ctx.send(
+                "Letöltés folyamatban, egy pillanat..."
+                if is_url(query)
+                else f"Nincs ilyen a zenetárban, keresés YouTube-on: `{query}`"
+            )
+            try:
+                track, display_name = await self._prepare_temp_track(source)
+            except DownloadError as error:
+                await ctx.send(str(error))
+                return
+            if not is_url(query) and display_name == source:
+                display_name = query
+
+        voice_channel = ctx.author.voice.channel
+        permissions = voice_channel.permissions_for(ctx.guild.me)
+        if not (permissions.view_channel and permissions.connect and permissions.speak):
+            await ctx.send("A botnak nincs **Csatlakozás** és **Beszéd** jogosultsága ezen a hangcsatornán.")
+            return
+
+        voice_client = ctx.voice_client
+        if voice_client is not None and not voice_client.is_connected():
+            await voice_client.disconnect(force=True)
+            voice_client = None
+
+        try:
+            if voice_client is None:
+                voice_client = await voice_channel.connect(timeout=30)
+            elif voice_client.channel != voice_channel:
+                await voice_client.move_to(voice_channel)
+        except (asyncio.TimeoutError, discord.ClientException) as error:
+            print(f"Hangcsatlakozási hiba: {error!r}")
+            if ctx.voice_client is not None:
+                await ctx.voice_client.disconnect(force=True)
+            await ctx.send("Nem sikerült csatlakozni a hangcsatornához, próbáld újra később.")
+            return
+
+        # Ha nincs lejátszás, indítjuk az első számot, egyébként a sorba adjuk
+        state = self.player(voice_client.guild.id)
+        if voice_client.is_playing() or voice_client.is_paused():
+            state.queue.append((track, display_name))
+            await ctx.send(f"Sorba adva: **{display_name}** (sorszám: {len(state.queue)})")
+        else:
+            await self._start_track(voice_client, ctx.channel, track, display_name)
+
+    @commands.hybrid_command(name="showqueue")
+    async def showqueue(self, ctx: commands.Context) -> None:
+        """Megjeleníti a lejátszási sorban lévő számokat."""
+        state = self.player(ctx.guild.id)
+        if not state.queue:
+            await ctx.send("A lejátszási sor üres.")
+            return
+        
+        queue_list = "\n".join(f"{i + 1}. **{display_name}**" for i, (_, display_name) in enumerate(state.queue))
+        await ctx.send(f"**Lejátszási sor:**\n{queue_list}")
+
     @commands.hybrid_command(name="stop")
     async def stop(self, ctx: commands.Context) -> None:
         if ctx.voice_client is not None and ctx.voice_client.is_playing():
@@ -255,6 +347,14 @@ class Music(commands.Cog):
             await ctx.send("Leállítva a lejátszást.")
         else:
             await ctx.send("Nincs lejátszás folyamatban.")
+
+    @commands.hybrid_command(name="clearqueue")
+    async def clearqueue(self, ctx: commands.Context) -> None:
+        """Törlözi a lejátszási sorban lévő összes számot."""
+        state = self.player(ctx.guild.id)
+        count = len(state.queue)
+        state.queue.clear()
+        await ctx.send(f"Sor törlve: **{count}** szám eltávolítva.")
 
     @commands.hybrid_command(name="pause")
     async def pause(self, ctx: commands.Context) -> None:
@@ -294,6 +394,15 @@ class Music(commands.Cog):
     @commands.hybrid_command(name="p")
     async def p(self, ctx: commands.Context, *, query: str) -> None:
         await self.play.callback(self, ctx, query=query)
+
+    @commands.hybrid_command(name="q")
+    async def q(self, ctx: commands.Context, *, query: str) -> None:
+        await self.queue.callback(self, ctx, query=query)
+
+    @commands.command(name="q", aliases=["enqueue"])
+    async def q_prefix(self, ctx: commands.Context, *, query: str) -> None:
+        """Zene hozzáadása a sorhoz (prefix parancs verzió)."""
+        await self.queue.callback(self, ctx, query=query)
 
     @commands.hybrid_command(name="download")
     async def download(self, ctx: commands.Context, *, query: str) -> None:

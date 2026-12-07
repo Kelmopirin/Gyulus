@@ -45,7 +45,8 @@ async def handle(storage: Storage, key: str) -> None:
     job_id = key[len(JOBS_PREFIX) : -len(JOB_SUFFIX)]
     try:
         job = await storage.get_json(key)
-    except ValueError:
+    except Exception as error:
+        print(f"Worker hiba a kérés olvasásakor: {error!r}")
         job = None
     # A kérés törlése jelzi, hogy a feldolgozás megkezdődött.
     await storage.delete(key)

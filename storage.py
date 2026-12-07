@@ -87,7 +87,10 @@ class Storage:
             response = self.client.get_object(Bucket=self.bucket, Key=key)
         except self.client.exceptions.NoSuchKey:
             return None
-        return json.loads(response["Body"].read().decode("utf-8"))
+        try:
+            return json.loads(response["Body"].read().decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
 
     def _delete(self, key: str) -> None:
         self.client.delete_object(Bucket=self.bucket, Key=key)
