@@ -254,6 +254,22 @@ class Music(commands.Cog):
         next_track = random.choice(choices)
         await self._start_track(ctx.voice_client, ctx.channel, next_track, next_track)
 
+    @commands.hybrid_command(name="next")
+    async def next(self, ctx: commands.Context) -> None:
+        """A sorban következő szám lejátszása."""
+        if ctx.voice_client is None or not ctx.voice_client.is_connected():
+            await ctx.send("A bot nincs hangcsatornában.")
+            return
+
+        await ctx.defer()
+        state = self.player(ctx.guild.id)
+        if not state.queue:
+            await ctx.send("A lejátszási sor üres.")
+            return
+
+        track, display_name = state.queue.pop(0)
+        await self._start_track(ctx.voice_client, ctx.channel, track, display_name)
+
     @commands.hybrid_command(name="queue")
     async def queue(self, ctx: commands.Context, *, query: str) -> None:
         """Zene hozzáadása a lejátszási sorhoz (nem cseréli le a jelenlegi zenét)."""

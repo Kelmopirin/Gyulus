@@ -22,6 +22,7 @@ Discord zenebot (discord.py). A zenéket egy S3-kompatibilis tárhelyről (Cloud
 | `/p` | A `/play` rövidítése |
 | `/setloop True/False` | True (alap): a szám ismétlődik. False: a szám végén véletlen szám indul a zenetárból |
 | `/skip` | Következő véletlen szám a zenetárból |
+| `/next` | Az aktuális szám helyett a sorban következő számot indítja; üres sornál nem vált |
 | `/stop`, `/pause`, `/resume` | Lejátszás vezérlése |
 | `/set-volume <0.0–1.0>` | Hangerő |
 | `/leave`, `/takarodj` | A bot elhagyja a hangcsatornát |
