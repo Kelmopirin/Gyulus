@@ -1,3 +1,0 @@
-python-dotenv
-boto3
-yt-dlp[default]

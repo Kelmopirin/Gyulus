@@ -2,26 +2,20 @@ import asyncio
 import hashlib
 import random
 import re
+import tempfile
 from datetime import timedelta
+from pathlib import Path
 
 import discord
 from discord.ext import commands, tasks
 
-from storage import TEMP_PREFIX, Storage, job_key, result_key
+from downloader import DownloadError, download_mp3, is_url
+from storage import TEMP_PREFIX, Storage
 
 EG_BEFORE_OPTIONS = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
 ALIAS_PATTERN = re.compile(r"[\w\- ]{1,64}")
 TEMP_MAX_AGE = timedelta(hours=1)
-JOB_TIMEOUT = 180
-JOB_POLL_INTERVAL = 2
-
-
-class DownloadError(Exception):
-    pass
-
-
-def is_url(text: str) -> bool:
-    return text.lower().startswith(("http://", "https://"))
+ALONE_TIMEOUT = 5 * 60
 
 
 class GuildPlayer:
@@ -41,15 +35,81 @@ class Music(commands.Cog):
         self.bot = bot
         self.storage = Storage()
         self.players: dict[int, GuildPlayer] = {}
+        self.download_lock = asyncio.Lock()
+        self.alone_tasks: dict[int, tuple[int, asyncio.Task[None]]] = {}
 
     def player(self, guild_id: int) -> GuildPlayer:
         return self.players.setdefault(guild_id, GuildPlayer())
 
     async def cog_load(self) -> None:
         self.cleanup_temp.start()
+        for guild in self.bot.guilds:
+            self._update_alone_timer(guild)
 
     async def cog_unload(self) -> None:
         self.cleanup_temp.cancel()
+        tasks = [task for _, task in self.alone_tasks.values()]
+        self.alone_tasks.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _cancel_alone_timer(self, guild_id: int) -> None:
+        entry = self.alone_tasks.pop(guild_id, None)
+        if entry is not None:
+            entry[1].cancel()
+
+    def _update_alone_timer(self, guild: discord.Guild) -> None:
+        voice = guild.me.voice
+        channel = voice.channel if voice else None
+        members = channel.members if channel else []
+        if channel is None or len(members) != 1 or members[0].id != guild.me.id:
+            self._cancel_alone_timer(guild.id)
+            return
+
+        entry = self.alone_tasks.get(guild.id)
+        if entry is not None and entry[0] == channel.id:
+            return
+        self._cancel_alone_timer(guild.id)
+        task = asyncio.create_task(self._disconnect_if_alone(guild, channel.id))
+        self.alone_tasks[guild.id] = (channel.id, task)
+
+    async def _disconnect_if_alone(self, guild: discord.Guild, channel_id: int) -> None:
+        try:
+            await asyncio.sleep(ALONE_TIMEOUT)
+            voice = guild.me.voice
+            channel = voice.channel if voice else None
+            members = channel.members if channel else []
+            if (
+                channel is not None
+                and channel.id == channel_id
+                and len(members) == 1
+                and members[0].id == guild.me.id
+                and guild.voice_client is not None
+            ):
+                self.alone_tasks.pop(guild.id, None)
+                self.player(guild.id).token += 1
+                await guild.voice_client.disconnect()
+        except Exception as error:
+            print(f"Automatikus hangcsatorna-kilépési hiba: {error!r}")
+        finally:
+            entry = self.alone_tasks.get(guild.id)
+            if entry is not None and entry[1] is asyncio.current_task():
+                self.alone_tasks.pop(guild.id, None)
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(
+        self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState
+    ) -> None:
+        guild = member.guild
+        voice = guild.me.voice
+        channel = voice.channel if voice else None
+        if before.channel != after.channel and (
+            member.id == guild.me.id or (channel is not None and after.channel == channel)
+        ):
+            self._cancel_alone_timer(guild.id)
+        self._update_alone_timer(guild)
 
     @tasks.loop(minutes=10)
     async def cleanup_temp(self) -> None:
@@ -62,30 +122,22 @@ class Music(commands.Cog):
             print(f"Temp takarítás: {removed} fájl törölve.")
 
     async def _request_download(self, url: str, key: str) -> str | None:
-        """Letöltési kérést ad a workernek, és megvárja az eredményt. Visszaadja a címet, ha elérhető."""
-        job_id = hashlib.sha1(f"{key}|{url}".encode()).hexdigest()[:16]
-        try:
-            await self.storage.delete(result_key(job_id))
-            await self.storage.put_json(job_key(job_id), {"url": url, "key": key})
-
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + JOB_TIMEOUT
-            while loop.time() < deadline:
-                result = await self.storage.get_json(result_key(job_id))
-                if result is not None:
-                    await self.storage.delete(result_key(job_id))
-                    if result.get("ok"):
-                        return result.get("title")
-                    raise DownloadError(result.get("error") or "A letöltés nem sikerült.")
-                await asyncio.sleep(JOB_POLL_INTERVAL)
-
-            await self.storage.delete(job_key(job_id))
-        except DownloadError:
-            raise
-        except Exception as error:
-            print(f"Tárhely hiba: {error!r}")
-            raise DownloadError("Nem sikerült elérni a zenetárat.")
-        raise DownloadError("A letöltő szerver nem válaszolt időben, próbáld újra később.")
+        """Letölti és feltölti a számot, majd visszaadja a címét, ha elérhető."""
+        async with self.download_lock:
+            try:
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    track_file, title = await download_mp3(url, Path(temp_dir))
+                    try:
+                        await self.storage.upload(track_file, key)
+                    except Exception as error:
+                        print(f"Feltöltési hiba: {error!r}")
+                        raise DownloadError("A feltöltés a zenetárba nem sikerült.") from error
+                    return title
+            except DownloadError:
+                raise
+            except Exception as error:
+                print(f"Letöltési hiba: {error!r}")
+                raise DownloadError("A letöltés nem sikerült.") from error
 
     async def _prepare_temp_track(self, url: str) -> tuple[str, str]:
         """Ideiglenes számot készít a linkből. Visszaadja a tárhelykulcsot és a megjelenített nevet."""
