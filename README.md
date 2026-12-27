@@ -65,6 +65,40 @@ Környezeti változók (`.env`):
 - `S3_ENDPOINT_URL` (bucketnév nélkül), `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET`, `S3_REGION` (R2-nél `auto`)
 - `YTDLP_COOKIES_FILE` (opcionális, Netscape formátumú YouTube sütifájl elérési útja)
 
+## Docker Compose (Proxmox VM)
+
+Követelmények a VM-en: Docker és Docker Compose plugin. Az image tartalmazza a Pythont, az FFmpeg-et és a yt-dlp-hez használható Node.js-t. A konténer nem nyit portot, és nem módosítja az Amnezia vagy más konténerek beállításait.
+
+1. A VM-en ebben a könyvtárban hozd létre a `.env` fájlt a `.env.example` alapján, majd töltsd ki a szükséges értékeket. Az `SSH_PASSWORD` nem szükséges a botnak, és nem kerül át a konténerbe.
+2. Hozd létre a sütik könyvtárát, akkor is, ha egyelőre nem használsz sütifájlt:
+
+   ```sh
+   mkdir -p cookies
+   docker compose up -d --build
+   ```
+
+3. Az állapot és a napló megtekintése, illetve leállítás:
+
+   ```sh
+   docker compose ps
+   docker compose logs -f gyulus
+   docker compose down
+   ```
+
+A konténer a Docker és a VM újraindítása után automatikusan elindul, kivéve ha kézzel leállítottad. Frissítés után a `docker compose up -d --build` újraépíti és újraindítja.
+
+Sütifájl használatakor például a `cookies/youtube_cookies.txt` fájlt helyezd el a VM-en, és a `.env`-ben állítsd be: `YTDLP_COOKIES_FILE=cookies/youtube_cookies.txt`. A konténer a `cookies/` könyvtárat írhatóként csatolja, mert a yt-dlp módosíthatja a sütifájlt. A bot nem rootként, 10001-es UID-del és GID-del fut: ennek a felhasználónak olvasási és írási jogosultság kell a sütifájlhoz és a könyvtárhoz. A sütik bizalmasak, csak erre a célra használt fájlokat helyezz ide.
+
+Linuxon például az alábbiakkal adható meg a jogosultság a fenti fájlhoz; ezután a könyvtárat a VM-en a korábbi tulajdonosa csak emelt jogosultsággal éri el:
+
+```sh
+sudo chown 10001:10001 cookies cookies/youtube_cookies.txt
+sudo chmod 700 cookies
+sudo chmod 600 cookies/youtube_cookies.txt
+```
+
+Az alapértelmezett időzóna `Europe/Budapest`; szükség esetén a VM-en lévő `.env` fájlban a `TZ` változóval módosítható. A VPN-en keresztüli vagy attól független kimenő forgalmat a VM meglévő hálózati szabályai határozzák meg.
+
 ## Biztonság
 
 A `.env` és a `cookies/` mappa nem kerülhet verziókezelés alá (a `.gitignore` tartalmazza őket). Ha egy kulcs kiszivárgott, cseréld le az R2 API tokent.
